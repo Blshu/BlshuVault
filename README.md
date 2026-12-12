@@ -2,7 +2,7 @@
 
 > **DIY Arduino Uno Hardware Security Key (HMAC-SHA256) + ChaCha20-Poly1305 Encrypted Vault & Global Git Push Gate**
 
-**Blshu Vault**는 아두이노 우노(ATmega328P)의 내부 EEPROM에 256비트 비밀키를 격리하고, **물리적 핀 접촉(`D2` → `GND`) 승인**을 거쳐야만 **FIPS 180-4 표준 HMAC-SHA256** 서명을 생성해 반환하는 오픈소스 하드웨어 보안 모듈입니다.
+**Blshu Vault**는 아두이노 우노(ATmega328P)의 내부 EEPROM에 256비트 비밀키를 격리하고, **물리적 핀 접촉(`D2` → `GND`) 또는 버튼 승인**을 거쳐야만 **FIPS 180-4 표준 HMAC-SHA256** 서명을 생성해 반환하는 오픈소스 하드웨어 보안 모듈입니다.
 
 ---
 
