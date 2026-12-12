@@ -167,7 +167,7 @@ void enterIdle() {
   currentState = IDLE;
   lcd.clear();
   lcd.setCursor(0, 0);
-  lcd.print("Blshu Vault v2.3");
+  lcd.print("Blshu Vault v2.2");
   lcd.setCursor(0, 1);
   lcd.print("SHA256 | READY");
 }
