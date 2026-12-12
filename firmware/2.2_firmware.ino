@@ -10,7 +10,7 @@ const int MAGIC_ADDR = 0;
 const int KEY_ADDR = 1;
 uint8_t secretKey[32];
 
-enum State { IDLE, WAITING_TOUCH, SHOW_RESULT };
+enum State { IDLE, WAITING_TOUCH, WAITING_WIPE, SHOW_RESULT };
 State currentState = IDLE;
 String pendingPayload = "";
 unsigned long stateTimer = 0;
@@ -202,16 +202,22 @@ void loop() {
     if (line == "PING") {
       Serial.println("PONG:BLSHU_SHA256");
     } 
-    else if (line == "CANCEL" && currentState == WAITING_TOUCH) {
+    else if (line == "CANCEL" && (currentState == WAITING_TOUCH || currentState == WAITING_WIPE)) {
       Serial.println("ERR:CANCELED");
       enterResult("CANCELED", "", 1000);
     }
+    // [수정] 물리 터치 승인이 필요한 WIPE 명령어
     else if (line == "WIPE") {
-      generateAndSaveKey();
-      Serial.println("OK:WIPED_256BIT");
-      enterResult("New 256b Key OK!", "", 1200);
+      currentState = WAITING_WIPE;
+      stateTimer = millis();
+
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("WIPE KEY? TOUCH!");
+      lcd.setCursor(0, 1);
+      lcd.print("Touch D2->GND!");
     }
-    // [추가] 초기 1회 PC와 비밀키 동기화(프로비저닝)용 명령어
+    // 초기 1회 PC와 비밀키 동기화(프로비저닝)용 명령어
     else if (line.startsWith("SETKEY:")) {
       String hexKey = line.substring(7);
       hexKey.trim();
@@ -267,7 +273,27 @@ void loop() {
       Serial.println("ERR:TIMEOUT");
       enterResult("TIMEOUT / DENIED", "", 1200);
     }
-  } 
+  }
+  else if (currentState == WAITING_WIPE) {
+    if (digitalRead(BTN_PIN) == LOW) {
+      delay(25);
+      if (digitalRead(BTN_PIN) == LOW) {
+        // MAGIC_ADDR(0) + KEY_ADDR(1~32) 모두 0xFF로 소거 후 새 랜덤 키 생성
+        EEPROM.write(MAGIC_ADDR, 0xFF);
+        for (int i = 0; i < 32; i++) {
+          EEPROM.write(KEY_ADDR + i, 0xFF);
+        }
+        generateAndSaveKey();
+
+        Serial.println("OK:WIPED");
+        enterResult("EEPROM WIPED!", "New Random Key", 1500);
+      }
+    }
+    else if (millis() - stateTimer >= TIMEOUT_MS) {
+      Serial.println("ERR:TIMEOUT");
+      enterResult("WIPE CANCELED", "", 1200);
+    }
+  }
   else if (currentState == SHOW_RESULT) {
     if (millis() >= stateTimer) {
       enterIdle();

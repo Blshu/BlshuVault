@@ -140,10 +140,18 @@ if __name__ == "__main__":
                 print(f"🔑 256비트 비밀키 페어링 완료! ({KEY_FILE.name} 저장됨)")
                 print("💡 이제부터는 'python vault.py'로 진짜 서명 검증이 작동해!")
             elif mode == "wipe":
+                print("⚠️ 아두이노 EEPROM 키 초기화를 요청했어!")
+                print("👉 진짜 초기화하려면 15초 안에 아두이노 D2 핀을 GND에 톡 터치해 줘...")
+                old_timeout = vault.ser.timeout
+                vault.ser.timeout = 16.0
                 vault.ser.write(b"WIPE\n")
                 resp = vault.ser.readline().decode("utf-8", errors="ignore").strip()
-                print(f"🧹 아두이노 내부 키 초기화 완료: {resp}")
-                print("⚠️ 로컬 vault_secret.key는 옛날 키 그대로라 이제 위조 기기 상태야!")
+                vault.ser.timeout = old_timeout
+
+                if resp == "OK:WIPED":
+                    print(f"🧹 아두이노 내부 키 초기화 완료: {resp}")
+                else:
+                    print(f"🚫 초기화 취소됨 (터치 미입력 또는 타임아웃): {resp}")
             else:
                 secret_key = load_secret_key()
                 challenge = f"AUTH_{secrets.token_hex(4).upper()}"
