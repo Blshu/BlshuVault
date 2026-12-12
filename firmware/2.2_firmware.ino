@@ -5,16 +5,24 @@
 
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
-const int BTN_PIN = 2; // 2번 핀 -> GND 터치 승인
+const int BTN_PIN = 2; // 2번 핀 -> GND 터치/스위치 승인
 const int MAGIC_ADDR = 0;
 const int KEY_ADDR = 1;
+const int LOCK_ADDR = 33;
 uint8_t secretKey[32];
 
-enum State { IDLE, WAITING_TOUCH, WAITING_WIPE, SHOW_RESULT };
+enum State { IDLE, WAITING_TOUCH, WAITING_WIPE, SHOW_RESULT, LOCKED };
 State currentState = IDLE;
 String pendingPayload = "";
 unsigned long stateTimer = 0;
 const unsigned long TIMEOUT_MS = 15000;
+
+// 3초 길게 누르기(락다운 토글) 감지용 변수
+const unsigned long LONG_PRESS_MS = 3000;
+unsigned long pressStartTime = 0;
+bool isHoldingBtn = false;
+bool holdFeedbackShown = false;
+bool waitReleaseBeforeHold = false; // 승인 직후 눌림이 락다운으로 이어지는 것 방지
 
 // 아두이노 IDE 전처리기 오류 방지용 구조체 및 함수 전방 선언
 struct Sha256Ctx {
@@ -165,16 +173,33 @@ void loadKey() {
 
 void enterIdle() {
   currentState = IDLE;
+  isHoldingBtn = false;
+  holdFeedbackShown = false;
+  EEPROM.update(LOCK_ADDR, 0x00); // 잠금 해제 기록
   lcd.clear();
   lcd.setCursor(0, 0);
-  lcd.print("Blshu Vault v2.2");
+  lcd.print("Blshu Vault v2.3");
   lcd.setCursor(0, 1);
   lcd.print("SHA256 | READY");
+}
+
+void enterLocked() {
+  currentState = LOCKED;
+  isHoldingBtn = false;
+  holdFeedbackShown = false;
+  waitReleaseBeforeHold = true;
+  EEPROM.update(LOCK_ADDR, 0x4C); // 'L' -> 잠금 상태 영구 기록
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("HARDWARE LOCKED!");
+  lcd.setCursor(0, 1);
+  lcd.print("Hold 3s: Unlock");
 }
 
 void enterResult(const String& line1, const String& line2, unsigned long durationMs) {
   currentState = SHOW_RESULT;
   stateTimer = millis() + durationMs;
+  waitReleaseBeforeHold = true;
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print(line1);
@@ -191,22 +216,40 @@ void setup() {
   lcd.init();
   lcd.backlight();
   loadKey();
-  enterIdle();
+  if (EEPROM.read(LOCK_ADDR) == 0x4C) {
+    enterLocked();
+    waitReleaseBeforeHold = false; // 부팅 직후라 버튼 안 누르고 있으므로 바로 해제 가능하게!
+  } else {
+    enterIdle();
+  }
 }
 
 void loop() {
+  bool btnDown = (digitalRead(BTN_PIN) == LOW);
+
+  // 직전 동작에서 버튼을 뗄 때까지 길게 누르기 감지 유예
+  if (waitReleaseBeforeHold) {
+    if (!btnDown) {
+      waitReleaseBeforeHold = false;
+    }
+  }
+
+  // 1. 시리얼 명령 처리
   if (Serial.available()) {
     String line = Serial.readStringUntil('\n');
     line.trim();
 
     if (line == "PING") {
       Serial.println("PONG:BLSHU_SHA256");
-    } 
+    }
+    // 락다운 모드일 때는 PING 외 모든 민감 요청을 하드웨어 레벨에서 즉시 차단!
+    else if (currentState == LOCKED) {
+      Serial.println("ERR:DEVICE_LOCKED");
+    }
     else if (line == "CANCEL" && (currentState == WAITING_TOUCH || currentState == WAITING_WIPE)) {
       Serial.println("ERR:CANCELED");
       enterResult("CANCELED", "", 1000);
     }
-    // [수정] 물리 터치 승인이 필요한 WIPE 명령어
     else if (line == "WIPE") {
       currentState = WAITING_WIPE;
       stateTimer = millis();
@@ -215,9 +258,8 @@ void loop() {
       lcd.setCursor(0, 0);
       lcd.print("WIPE KEY? TOUCH!");
       lcd.setCursor(0, 1);
-      lcd.print("Touch D2->GND!");
+      lcd.print("Press Switch!");
     }
-    // 초기 1회 PC와 비밀키 동기화(프로비저닝)용 명령어
     else if (line.startsWith("SETKEY:")) {
       String hexKey = line.substring(7);
       hexKey.trim();
@@ -243,12 +285,52 @@ void loop() {
       lcd.setCursor(0, 0);
       lcd.print("REQ: " + pendingPayload.substring(0, 11));
       lcd.setCursor(0, 1);
-      lcd.print("Touch D2->GND!");
+      lcd.print("Press Switch!");
     }
   }
 
-  if (currentState == WAITING_TOUCH) {
-    if (digitalRead(BTN_PIN) == LOW) {
+  // 2. 상태 머신 처리
+  if (currentState == IDLE || currentState == LOCKED) {
+    if (!waitReleaseBeforeHold && btnDown) {
+      if (!isHoldingBtn) {
+        isHoldingBtn = true;
+        pressStartTime = millis();
+        holdFeedbackShown = false;
+      } else {
+        unsigned long held = millis() - pressStartTime;
+        // 0.4초 이상 누르고 있으면 진행 안내 표시
+        if (held >= 400 && !holdFeedbackShown) {
+          holdFeedbackShown = true;
+          lcd.setCursor(0, 1);
+          if (currentState == IDLE) {
+            lcd.print("Hold 3s: LOCK   ");
+          } else {
+            lcd.print("Hold 3s: UNLOCK ");
+          }
+        }
+        // 3초 도달 시 락다운 토글!
+        if (held >= LONG_PRESS_MS) {
+          if (currentState == IDLE) {
+            enterLocked();
+          } else {
+            waitReleaseBeforeHold = true;
+            enterIdle();
+          }
+        }
+      }
+    } else if (isHoldingBtn && !btnDown) {
+      // 3초 전에 손을 떼면 원래 상태 LCD 복구
+      isHoldingBtn = false;
+      holdFeedbackShown = false;
+      if (currentState == IDLE) {
+        enterIdle();
+      } else {
+        enterLocked();
+      }
+    }
+  }
+  else if (currentState == WAITING_TOUCH) {
+    if (btnDown) {
       delay(25);
       if (digitalRead(BTN_PIN) == LOW) {
         uint8_t digest[32];
@@ -275,10 +357,9 @@ void loop() {
     }
   }
   else if (currentState == WAITING_WIPE) {
-    if (digitalRead(BTN_PIN) == LOW) {
+    if (btnDown) {
       delay(25);
       if (digitalRead(BTN_PIN) == LOW) {
-        // MAGIC_ADDR(0) + KEY_ADDR(1~32) 모두 0xFF로 소거 후 새 랜덤 키 생성
         EEPROM.write(MAGIC_ADDR, 0xFF);
         for (int i = 0; i < 32; i++) {
           EEPROM.write(KEY_ADDR + i, 0xFF);
