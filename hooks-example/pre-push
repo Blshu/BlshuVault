@@ -1,0 +1,22 @@
+#!/bin/sh
+
+VAULT_SCRIPT="$HOME/vault/vault.py"
+REPO_NAME=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null || echo "REPO")
+BRANCH_NAME=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "MAIN")
+CHALLENGE="PUSH_${REPO_NAME}_${BRANCH_NAME}"
+
+echo ""
+echo "=========================================="
+echo "🛡️  Blshu Vault 전역 보안 게이트"
+echo "📦 대상: ${REPO_NAME} (${BRANCH_NAME})"
+echo "=========================================="
+
+python3 "$VAULT_SCRIPT" "$CHALLENGE"
+
+if [ $? -ne 0 ]; then
+    echo "🚫 물리 터치 인증 실패 또는 취소됨! git push가 차단되었습니다."
+    exit 1
+fi
+
+echo "🚀 인증 통과! GitHub로 Push를 진행합니다..."
+exit 0
