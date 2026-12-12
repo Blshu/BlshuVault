@@ -1,0 +1,12 @@
+vault_secret.key
+*.key
+blshu_box.enc
+*.blshu
+
+# Python 캐시 및 가상환경
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
